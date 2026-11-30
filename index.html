@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Papo-Reto: o jogo da palavra rápida</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🗣️</text></svg>">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script>window.react = window.React;</script>
+<script src="https://unpkg.com/lucide-react@0.383.0/dist/umd/lucide-react.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
+<style>html,body{margin:0;background:#020617}</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+const { Copy, Users, Play, Flag, ArrowLeft, Wifi, Heart, Clock, Trophy } = LucideReact;
+
+const LETTERS = "ABCDEFGHIJLMNOPRSTUV".split("");
+const CATS = ["Comidas", "Animais", "Países", "Cidades do Brasil", "Marcas famosas", "Filmes", "Séries", "Cantores e bandas", "Profissões", "Coisas da casa", "Frutas", "Esportes", "Partes do corpo", "Coisas na mochila", "Coisas que dão medo", "Desculpas pra faltar", "Coisas da praia", "Personagens de desenho", "Games", "Roupas e acessórios", "Matérias da escola", "Coisas numa festa", "Bebidas", "Aplicativos", "Coisas da cozinha", "Times de futebol", "Doces e sobremesas", "Instrumentos musicais", "Super-poderes", "Coisas que tem no mercado", "Nomes de pessoas", "Coisas que fazem barulho", "Lugares da cidade", "Coisas que voam", "Coisas geladas"];
+const AVATARS = ["😎", "🤠", "👻", "🦊", "🐸", "🐙", "🦄", "🤖", "👽", "🐯", "🦉", "🍕"];
+const norm = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z]/g, "");
+
+/* Sons (Web Audio) */
+let AC;
+const tone = (f, d = 0.12, type = "sine", at = 0, v = 0.15) => {
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    if (AC.state === "suspended") AC.resume();
+    const o = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime + at;
+    o.type = type; o.frequency.value = f;
+    g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + d);
+    o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + d);
+  } catch (e) {}
+};
+const SFX = {
+  tick: () => tone(1000, 0.06, "square", 0, 0.08),
+  ok: () => [660, 880].forEach((f, i) => tone(f, 0.1, "triangle", i * 0.07)),
+  buzz: () => { tone(120, 0.5, "sawtooth", 0, 0.2); tone(90, 0.5, "square", 0.05, 0.12); },
+  win: () => [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, 0.22, "triangle", i * 0.12, 0.18)),
+};
+
+/* PeerJS */
+const loadPeer = () => new Promise((res, rej) => {
+  if (window.Peer) return res();
+  const s = document.createElement("script");
+  s.src = "https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js";
+  s.onload = res; s.onerror = () => rej(new Error("Não foi possível carregar o PeerJS"));
+  document.head.appendChild(s);
+});
+const genCode = () => Array.from({ length: 5 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join("");
+
+const btn = "rounded-2xl font-extrabold px-5 py-3 transition active:translate-y-1 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2";
+const btnMain = btn + " bg-cyan-300 text-slate-900 hover:bg-cyan-200 shadow-[0_5px_0_#be185d]";
+const btnGhost = btn + " bg-white/10 text-white hover:bg-white/20";
+const Hearts = ({ n }) => <span className="whitespace-nowrap">{n > 0 ? Array.from({ length: n }, (_, i) => <Heart key={i} size={14} className="inline text-rose-400 fill-rose-400" />) : "👀"}</span>;
+
+function Home({ go }) {
+  const [name, setName] = useState("");
+  const [av, setAv] = useState(AVATARS[0]);
+  const [code, setCode] = useState("");
+  const ok = name.trim().length > 0, me = { name: name.trim() || "Jogador", av };
+  return (
+    <div className="max-w-md mx-auto px-4 py-8 text-center">
+      <h1 className="logo text-6xl sm:text-7xl text-cyan-300 rotate-1">Papo-Reto</h1>
+      <p className="text-pink-300 font-bold mt-3 text-lg">Disse, tá dito. Só não trava!</p>
+      <div className="mt-6 bg-white/5 border border-white/10 rounded-3xl p-5 text-left space-y-4">
+        <p className="text-sm text-slate-300">Sai uma categoria. Na sua vez, digite uma palavra dela em <b>10 segundos</b>, começando com uma letra que ainda não foi usada. Travou ou falou besteira? Perde uma vida.</p>
+        <div>
+          <label className="text-sm text-slate-300 font-bold">Apelido</label>
+          <input value={name} maxLength={14} onChange={(e) => setName(e.target.value)} placeholder="Qual é o seu papo?"
+            className="w-full mt-1 rounded-xl bg-slate-900 border border-white/10 px-4 py-3 text-white outline-none focus:border-cyan-300" />
+        </div>
+        <div className="grid grid-cols-6 gap-2">
+          {AVATARS.map((a) => <button key={a} onClick={() => setAv(a)} className={"text-2xl rounded-xl py-2 " + (av === a ? "bg-cyan-300 scale-110" : "bg-slate-900")}>{a}</button>)}
+        </div>
+        <button disabled={!ok} onClick={() => go({ role: "host", ...me })} className={btnMain + " w-full"}><Wifi size={20} />Criar sala online</button>
+        <div className="flex gap-2">
+          <input value={code} maxLength={5} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="CÓDIGO"
+            className="w-28 rounded-xl bg-slate-900 border border-white/10 px-3 py-3 text-center tracking-widest font-black text-white outline-none focus:border-cyan-300" />
+          <button disabled={!ok || code.length < 4} onClick={() => go({ role: "client", joinCode: code, ...me })} className={btnGhost + " flex-1"}><Users size={20} />Entrar na sala</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Game({ cfg, back }) {
+  const isHost = cfg.role === "host";
+  const [code, setCode] = useState(cfg.joinCode || "");
+  const [status, setStatus] = useState("Conectando...");
+  const [fatal, setFatal] = useState("");
+  const [S, setS] = useState(null);
+  const [myId, setMyId] = useState("");
+  const [left, setLeft] = useState(10);
+  const [word, setWord] = useState("");
+  const [err, setErr] = useState("");
+  const peer = useRef(null), conns = useRef({}), hostConn = useRef(null), deadline = useRef(0), prev = useRef(""), inp = useRef(null), lastTick = useRef(0);
+  const H = useRef({ players: {}, phase: "lobby", round: 0, cat: "", used: {}, log: [], order: [], turn: 0, endAt: 0, flags: [], loser: null, reason: "", champion: null, words: {} });
+
+  /* ---- lógica do host ---- */
+  const pub = () => {
+    const s = H.current, pl = {};
+    Object.entries(s.players).forEach(([id, p]) => (pl[id] = { name: p.name, av: p.av, vidas: p.vidas }));
+    const last = s.log[s.log.length - 1];
+    return { players: pl, phase: s.phase, round: s.round, cat: s.cat, used: s.used, log: s.log.slice(-6), logN: s.log.length, order: s.order, turnId: s.order[s.turn],
+      left: Math.max(0, Math.ceil((s.endAt - Date.now()) / 1000)), flags: s.flags, loser: s.loser, reason: s.reason, champion: s.champion, lastBy: last?.by, lastWord: last?.word };
+  };
+  const push = () => {
+    const p = pub(); setS(p); setErr(""); deadline.current = Date.now() + p.left * 1000;
+    Object.values(conns.current).forEach((c) => c.open && c.send({ t: "state", s: p }));
+  };
+  const rej = (pid, m) => (pid === "host" ? setErr(m) : conns.current[pid]?.open && conns.current[pid].send({ t: "err", m }));
+  const alive = () => Object.entries(H.current.players).filter(([, p]) => p.vidas > 0).map(([id]) => id);
+  const finish = (loserId, reason) => {
+    const s = H.current; s.loser = loserId; s.reason = reason;
+    if (loserId && s.players[loserId]) s.players[loserId].vidas--;
+    const a = alive();
+    if (a.length <= 1) { s.phase = "over"; s.champion = a[0] || null; } else s.phase = "roundEnd";
+    push();
+  };
+  const newRound = (starter) => {
+    const s = H.current; s.round++;
+    let c; do { c = CATS[Math.floor(Math.random() * CATS.length)]; } while (c === s.cat);
+    s.cat = c; s.used = {}; s.log = []; s.words = {}; s.flags = []; s.loser = null; s.reason = ""; s.champion = null;
+    s.order = alive(); const i = s.order.indexOf(starter); s.turn = i >= 0 ? i : 0;
+    s.phase = "play"; s.endAt = Date.now() + 12000; push();
+  };
+  const startMatch = () => { Object.values(H.current.players).forEach((p) => (p.vidas = 3)); newRound(null); };
+  const onMsg = (pid, m) => {
+    const s = H.current;
+    if (m.t === "join") { s.players[pid] = { name: String(m.name).slice(0, 14), av: m.av, vidas: s.phase === "lobby" ? 3 : 0 }; push(); }
+    else if (m.t === "word" && s.phase === "play" && s.order[s.turn] === pid) {
+      const w = String(m.w || "").trim().slice(0, 30), n = norm(w), L = n[0];
+      if (n.length < 2) return rej(pid, "Digite uma palavra de verdade.");
+      if (!LETTERS.includes(L)) return rej(pid, "Essa letra não está no jogo.");
+      if (s.used[L]) return rej(pid, "A letra " + L + " já foi usada!");
+      if (s.words[n]) return rej(pid, "Essa palavra já foi dita.");
+      s.used[L] = s.players[pid].name; s.words[n] = 1; s.log.push({ by: pid, name: s.players[pid].name, word: w, letter: L }); s.flags = [];
+      if (Object.keys(s.used).length >= LETTERS.length) return finish(null, "Acabaram as letras! Ninguém perde vida.");
+      s.turn = (s.turn + 1) % s.order.length; s.endAt = Date.now() + 10000; push();
+    } else if (m.t === "flag" && s.phase === "play" && s.log.length) {
+      const last = s.log[s.log.length - 1];
+      if (pid === last.by || !s.order.includes(pid) || s.flags.includes(pid)) return;
+      s.flags.push(pid);
+      if (s.flags.length >= Math.floor((s.order.length - 1) / 2) + 1) finish(last.by, "Papo torto! A galera contestou “" + last.word + "”.");
+      else push();
+    } else if (m.t === "next" && pid === "host") {
+      if (s.phase === "roundEnd") newRound(s.loser); else if (s.phase === "over" || s.phase === "lobby") startMatch();
+    }
+  };
+  const send = (m) => (isHost ? onMsg("host", m) : hostConn.current?.open && hostConn.current.send(m));
+
+  /* ---- conexão ---- */
+  useEffect(() => {
+    let dead = false, to;
+    const fail = (m) => !dead && setFatal(m);
+    loadPeer().then(() => {
+      if (dead) return;
+      if (isHost) {
+        const tryHost = (n) => {
+          const c = genCode(), p = new window.Peer("papo-reto-" + c);
+          peer.current = p;
+          p.on("open", () => { if (dead) return; setCode(c); setMyId("host"); setStatus("Sala aberta"); H.current.players.host = { name: cfg.name, av: cfg.av, vidas: 3 }; push(); });
+          p.on("connection", (conn) => {
+            conn.on("open", () => { conns.current[conn.peer] = conn; });
+            conn.on("data", (m) => onMsg(conn.peer, m));
+            conn.on("close", () => {
+              delete conns.current[conn.peer]; const s = H.current, cur = s.order[s.turn];
+              delete s.players[conn.peer];
+              if (s.phase === "play") {
+                s.order = s.order.filter((id) => s.players[id]);
+                if (alive().length <= 1) { s.phase = "over"; s.champion = alive()[0] || null; }
+                else { s.turn = Math.max(0, s.order.indexOf(cur)); if (cur === conn.peer) { s.turn %= s.order.length; s.endAt = Date.now() + 10000; } }
+              }
+              push();
+            });
+          });
+          p.on("error", (e) => { if (e.type === "unavailable-id" && n < 4) { p.destroy(); tryHost(n + 1); } else fail("Erro ao criar sala: " + e.type); });
+        };
+        tryHost(0);
+      } else {
+        const p = new window.Peer(); peer.current = p;
+        p.on("open", (id) => {
+          setMyId(id);
+          const c = p.connect("papo-reto-" + cfg.joinCode, { reliable: true }); hostConn.current = c;
+          to = setTimeout(() => fail("Sala não encontrada. Confira o código."), 12000);
+          c.on("open", () => { clearTimeout(to); setStatus("Conectado"); c.send({ t: "join", name: cfg.name, av: cfg.av }); });
+          c.on("data", (m) => {
+            if (m.t === "state") { setS(m.s); setErr(""); deadline.current = Date.now() + m.s.left * 1000; }
+            else if (m.t === "err") setErr(m.m);
+          });
+          c.on("close", () => fail("O host saiu da sala."));
+        });
+        p.on("error", (e) => fail(e.type === "peer-unavailable" ? "Sala não encontrada. Confira o código." : "Erro de conexão: " + e.type));
+      }
+    }).catch((e) => fail(e.message));
+    const timer = setInterval(() => { const s = H.current; if (isHost && s.phase === "play" && Date.now() >= s.endAt) finish(s.order[s.turn], "Tempo esgotado!"); }, 300);
+    return () => { dead = true; clearTimeout(to); clearInterval(timer); try { peer.current?.destroy(); } catch (e) {} };
+  }, []);
+
+  /* ---- efeitos ---- */
+  useEffect(() => {
+    if (!S) return;
+    const key = S.phase + S.round + "-" + S.logN; if (key === prev.current) return; prev.current = key;
+    if (S.phase === "play") { if (S.logN > 0) SFX.ok(); setWord(""); if (S.turnId === myId) setTimeout(() => inp.current?.focus(), 50); }
+    else if (S.phase === "roundEnd") SFX.buzz();
+    else if (S.phase === "over") SFX.win();
+  }, [S]);
+  useEffect(() => {
+    const t = setInterval(() => {
+      const l = Math.max(0, Math.ceil((deadline.current - Date.now()) / 1000)); setLeft(l);
+      if (S?.phase === "play" && l > 0 && l <= 3 && lastTick.current !== l) { lastTick.current = l; SFX.tick(); }
+    }, 200);
+    return () => clearInterval(t);
+  }, [S?.phase]);
+
+  const copy = () => { try { navigator.clipboard.writeText(code); } catch (e) {} SFX.ok(); };
+  const submit = () => { if (word.trim()) { send({ t: "word", w: word }); } };
+
+  if (fatal) return <div className="max-w-md mx-auto p-8 text-center"><p className="text-rose-300 font-bold mb-4">{fatal}</p><button onClick={back} className={btnMain}>Voltar</button></div>;
+  const P = S?.players || {}, me = P[myId], myTurn = S?.turnId === myId, need = S ? Math.floor((S.order.length - 1) / 2) + 1 : 1;
+  const nm = (id) => P[id]?.name || "?";
+  return (
+    <div className="max-w-2xl mx-auto px-4 py-4 pb-20">
+      <div className="flex items-center justify-between gap-2 mb-4">
+        <button onClick={back} className={btnGhost + " !py-2 !px-3"}><ArrowLeft size={18} /></button>
+        <div className="flex items-center gap-2 bg-white/5 rounded-2xl px-4 py-2">
+          <span className="text-slate-400 text-sm">Sala</span>
+          <span className="font-black tracking-widest text-cyan-300 text-xl">{code || "..."}</span>
+          {code && <button onClick={copy} aria-label="Copiar código"><Copy size={18} /></button>}
+        </div>
+        <span className="text-xs text-slate-400">{status}</span>
+      </div>
+
+      {!S && <p className="text-center text-slate-300 mt-10 animate-pulse">{status}</p>}
+
+      {S?.phase === "lobby" && (
+        <div className="text-center mt-4">
+          <h2 className="logo text-3xl text-cyan-300">Lobby</h2>
+          <p className="text-slate-300 mt-1">{isHost ? "Chame a galera com o código. Precisa de pelo menos 2 jogadores." : "Esperando o host começar..."}</p>
+          {isHost && <button disabled={Object.keys(P).length < 2} onClick={() => send({ t: "next" })} className={btnMain + " mx-auto mt-5"}><Play size={20} />Começar o papo</button>}
+        </div>
+      )}
+
+      {S && S.phase !== "lobby" && (
+        <div className="text-center">
+          <div className="text-slate-400 text-sm">Rodada {S.round} • Categoria</div>
+          <div className="logo text-3xl sm:text-4xl text-pink-300 mt-1">{S.cat}</div>
+        </div>
+      )}
+
+      {S?.phase === "play" && (
+        <div className="mt-4">
+          <div className="flex items-center justify-between mb-1">
+            <span className="font-bold">{myTurn ? "🔥 Sua vez!" : P[S.turnId]?.av + " Vez de " + nm(S.turnId)}</span>
+            <span className={"font-black text-3xl " + (left <= 3 ? "text-rose-400 animate-pulse" : "text-cyan-300")}><Clock className="inline mr-1" size={22} />{left}s</span>
+          </div>
+          <div className="h-2 bg-white/10 rounded-full overflow-hidden mb-3"><div className={"h-full transition-all " + (left <= 3 ? "bg-rose-500" : "bg-cyan-300")} style={{ width: Math.min(100, left * 10) + "%" }} /></div>
+          <div className="grid grid-cols-5 sm:grid-cols-10 gap-2">
+            {LETTERS.map((L) => S.used[L]
+              ? <div key={L} title={S.used[L]} className="aspect-square rounded-full bg-slate-800 text-slate-600 line-through flex items-center justify-center font-black">{L}</div>
+              : <button key={L} onClick={() => myTurn && setWord(L)} className="aspect-square rounded-full bg-stone-100 text-slate-900 font-black text-lg flex items-center justify-center hover:bg-cyan-200" style={{ boxShadow: "0 4px 0 #a8a29e" }}>{L}</button>)}
+          </div>
+          {myTurn && me?.vidas > 0 ? (
+            <div className="mt-4">
+              <div className="flex gap-2">
+                <input ref={inp} value={word} onChange={(e) => setWord(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} autoComplete="off" placeholder="Digite e dê Enter"
+                  className="flex-1 min-w-0 rounded-xl bg-slate-900 border-2 border-cyan-300 px-4 py-3 text-white text-lg outline-none" />
+                <button onClick={submit} className={btnMain}>Mandar</button>
+              </div>
+              {err && <p className="text-rose-300 text-sm mt-2 font-bold">{err}</p>}
+            </div>
+          ) : (
+            <div className="mt-4 text-center">
+              {me?.vidas === 0 && <p className="text-slate-400 text-sm mb-2">Você está de fora desta partida, só assistindo 👀</p>}
+              {S.lastBy && S.lastBy !== myId && me?.vidas > 0 && (
+                <button onClick={() => send({ t: "flag" })} disabled={S.flags.includes(myId)} className={btn + " bg-rose-500 hover:bg-rose-400 text-white mx-auto"}>
+                  <Flag size={18} />Papo torto! “{S.lastWord}” ({S.flags.length}/{need})
+                </button>
+              )}
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2 mt-4 justify-center">
+            {S.log.map((l, i) => <span key={i} className="bg-white/10 rounded-full px-3 py-1 text-sm"><b className="text-cyan-300">{l.letter}</b> {l.word} <span className="text-slate-400">• {l.name}</span></span>)}
+          </div>
+        </div>
+      )}
+
+      {(S?.phase === "roundEnd" || S?.phase === "over") && (
+        <div className="mt-6 text-center bg-white/5 border border-white/10 rounded-3xl p-6">
+          {S.phase === "over" ? (
+            <>
+              <Trophy className="mx-auto text-amber-300" size={48} />
+              <h2 className="logo text-3xl text-amber-300 mt-2">{S.champion ? P[S.champion]?.av + " " + nm(S.champion) + " é o Papo-Reto!" : "Ninguém sobrou!"}</h2>
+            </>
+          ) : null}
+          <p className="text-lg font-bold mt-2">{S.loser ? "💥 " + nm(S.loser) + " perdeu uma vida" : "🎉 Sem perdedor"}</p>
+          <p className="text-slate-300 mt-1">{S.reason}</p>
+          {isHost
+            ? <button onClick={() => send({ t: "next" })} className={btnMain + " mx-auto mt-5"}><Play size={18} />{S.phase === "over" ? "Jogar de novo" : "Próxima rodada"}</button>
+            : <p className="text-slate-400 mt-4">Aguardando o host...</p>}
+        </div>
+      )}
+
+      {S && (
+        <div className="mt-8 bg-white/5 rounded-2xl p-3 space-y-1">
+          {Object.entries(P).map(([id, p]) => (
+            <div key={id} className={"flex items-center justify-between " + (S.phase === "play" && S.turnId === id ? "text-cyan-300 font-black" : "")}>
+              <span>{p.av} {p.name}{id === myId ? " (você)" : ""}{S.phase === "play" && S.turnId === id ? " 🗣️" : ""}</span>
+              <Hearts n={p.vidas} />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function App() {
+  const [cfg, setCfg] = useState(null);
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-slate-950 to-indigo-950 text-white" style={{ fontFamily: "'Trebuchet MS','Segoe UI',system-ui,sans-serif" }}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Bagel+Fat+One&display=swap');
+        .logo{font-family:'Bagel Fat One','Arial Black',Impact,sans-serif;text-shadow:3px 3px 0 #be185d,6px 6px 0 rgba(0,0,0,.35)}
+        @media (prefers-reduced-motion:reduce){*{animation:none !important}}
+      `}</style>
+      {cfg ? <Game cfg={cfg} back={() => setCfg(null)} /> : <Home go={setCfg} />}
+    </div>
+  );
+}
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
