@@ -68,7 +68,7 @@ function Home({ go }) {
       <h1 className="logo text-6xl sm:text-7xl text-cyan-300 rotate-1">Papo-Reto</h1>
       <p className="text-pink-300 font-bold mt-3 text-lg">Disse, tá dito. Só não trava!</p>
       <div className="mt-6 bg-white/5 border border-white/10 rounded-3xl p-5 text-left space-y-4">
-        <p className="text-sm text-slate-300">Sai uma categoria. Na sua vez, digite uma palavra dela em <b>20 segundos</b>, começando com uma letra que ainda não foi usada. Travou ou mandou algo sem noção? Dá pra denunciar, e quem for denunciado perde uma vida.</p>
+        <p className="text-sm text-slate-300">Sai uma categoria. Na sua vez, digite uma palavra dela em <b>poucos segundos</b> (o host define), começando com uma letra que ainda não foi usada. Travou ou mandou algo sem noção? Dá pra denunciar, e quem for denunciado perde uma vida.</p>
         <div>
           <label className="text-sm text-slate-300 font-bold">Apelido</label>
           <input value={name} maxLength={14} onChange={(e) => setName(e.target.value)} placeholder="Qual é o seu papo?"
@@ -98,8 +98,10 @@ function Game({ cfg, back }) {
   const [left, setLeft] = useState(10);
   const [word, setWord] = useState("");
   const [err, setErr] = useState("");
+  const [catIn, setCatIn] = useState("");
+  const [secsIn, setSecsIn] = useState(20);
   const peer = useRef(null), conns = useRef({}), hostConn = useRef(null), deadline = useRef(0), prev = useRef(""), inp = useRef(null), lastTick = useRef(0);
-  const H = useRef({ players: {}, phase: "lobby", round: 0, cat: "", used: {}, log: [], order: [], turn: 0, endAt: 0, flags: [], loser: null, reason: "", champion: null, words: {} });
+  const H = useRef({ players: {}, phase: "lobby", round: 0, cat: "", used: {}, log: [], order: [], turn: 0, endAt: 0, flags: [], loser: null, reason: "", champion: null, words: {}, secs: 20, custom: "" });
 
   /* ---- lógica do host ---- */
   const pub = () => {
@@ -107,7 +109,7 @@ function Game({ cfg, back }) {
     Object.entries(s.players).forEach(([id, p]) => (pl[id] = { name: p.name, av: p.av, vidas: p.vidas }));
     const last = s.log[s.log.length - 1];
     return { players: pl, phase: s.phase, round: s.round, cat: s.cat, used: s.used, log: s.log.slice(-6), logN: s.log.length, order: s.order, turnId: s.order[s.turn],
-      left: Math.max(0, Math.ceil((s.endAt - Date.now()) / 1000)), flags: s.flags, loser: s.loser, reason: s.reason, champion: s.champion, lastBy: last?.by, lastWord: last?.word };
+      left: Math.max(0, Math.ceil((s.endAt - Date.now()) / 1000)), flags: s.flags, loser: s.loser, reason: s.reason, champion: s.champion, lastBy: last?.by, lastWord: last?.word, secs: s.secs, custom: s.custom };
   };
   const push = () => {
     const p = pub(); setS(p); setErr(""); deadline.current = Date.now() + p.left * 1000;
@@ -124,10 +126,10 @@ function Game({ cfg, back }) {
   };
   const newRound = (starter) => {
     const s = H.current; s.round++;
-    let c; do { c = CATS[Math.floor(Math.random() * CATS.length)]; } while (c === s.cat);
+    let c = s.custom; if (!c) do { c = CATS[Math.floor(Math.random() * CATS.length)]; } while (c === s.cat);
     s.cat = c; s.used = {}; s.log = []; s.words = {}; s.flags = []; s.loser = null; s.reason = ""; s.champion = null;
     s.order = alive(); const i = s.order.indexOf(starter); s.turn = i >= 0 ? i : 0;
-    s.phase = "play"; s.endAt = Date.now() + 22000; push();
+    s.phase = "play"; s.endAt = Date.now() + (s.secs + 2) * 1000; push();
   };
   const startMatch = () => { Object.values(H.current.players).forEach((p) => (p.vidas = 3)); newRound(null); };
   const onMsg = (pid, m) => {
@@ -141,13 +143,15 @@ function Game({ cfg, back }) {
       if (s.words[n]) return rej(pid, "Essa palavra já foi dita.");
       s.used[L] = s.players[pid].name; s.words[n] = 1; s.log.push({ by: pid, name: s.players[pid].name, word: w, letter: L }); s.flags = [];
       if (Object.keys(s.used).length >= LETTERS.length) return finish(null, "Acabaram as letras! Ninguém perde vida.");
-      s.turn = (s.turn + 1) % s.order.length; s.endAt = Date.now() + 20000; push();
+      s.turn = (s.turn + 1) % s.order.length; s.endAt = Date.now() + s.secs * 1000; push();
     } else if (m.t === "flag" && s.phase === "play" && s.log.length) {
       const last = s.log[s.log.length - 1];
       if (pid === last.by || !s.order.includes(pid) || s.flags.includes(pid)) return;
       s.flags.push(pid);
       if (s.flags.length >= Math.floor((s.order.length - 1) / 2) + 1) finish(last.by, "Denunciada! A galera achou que “" + last.word + "” não rolou.");
       else push();
+    } else if (m.t === "cfg" && pid === "host" && s.phase !== "play") {
+      s.custom = String(m.cat || "").trim().slice(0, 40); s.secs = [10, 15, 20, 30, 45, 60].includes(+m.secs) ? +m.secs : 20; push();
     } else if (m.t === "next" && pid === "host") {
       if (s.phase === "roundEnd") newRound(s.loser); else if (s.phase === "over" || s.phase === "lobby") startMatch();
     }
@@ -174,7 +178,7 @@ function Game({ cfg, back }) {
               if (s.phase === "play") {
                 s.order = s.order.filter((id) => s.players[id]);
                 if (alive().length <= 1) { s.phase = "over"; s.champion = alive()[0] || null; }
-                else { s.turn = Math.max(0, s.order.indexOf(cur)); if (cur === conn.peer) { s.turn %= s.order.length; s.endAt = Date.now() + 20000; } }
+                else { s.turn = Math.max(0, s.order.indexOf(cur)); if (cur === conn.peer) { s.turn %= s.order.length; s.endAt = Date.now() + s.secs * 1000; } }
               }
               push();
             });
@@ -229,6 +233,26 @@ function Game({ cfg, back }) {
       <Flag size={18} />{S.flags.includes(myId) ? "Denunciada ✔" : "🚩 Denunciar"} “{S.lastWord}” ({S.flags.length}/{need})
     </button>
   ) : null;
+  const upd = (c, sc) => { setCatIn(c); setSecsIn(sc); send({ t: "cfg", cat: c, secs: sc }); };
+  const settings = isHost && S && S.phase !== "play" ? (
+    <div className="mt-5 bg-white/5 border border-white/10 rounded-2xl p-4 text-left space-y-3">
+      <div className="font-bold text-sm text-slate-200">⚙️ Configurações do host</div>
+      <div>
+        <label className="text-xs text-slate-400">Tema (deixe vazio para sortear)</label>
+        <div className="flex gap-2 mt-1">
+          <input value={catIn} maxLength={40} onChange={(e) => upd(e.target.value, secsIn)} placeholder="Ex.: Coisas que minha mãe fala"
+            className="flex-1 min-w-0 rounded-xl bg-slate-900 border border-white/10 px-3 py-2 text-white outline-none focus:border-cyan-300" />
+          {catIn && <button onClick={() => upd("", secsIn)} aria-label="Voltar a sortear" className={btnGhost + " !px-3 !py-2"}>🎲</button>}
+        </div>
+      </div>
+      <div>
+        <label className="text-xs text-slate-400">Tempo por vez</label>
+        <div className="flex gap-2 mt-1 flex-wrap">
+          {[10, 15, 20, 30, 45, 60].map((n) => <button key={n} onClick={() => upd(catIn, n)} className={"rounded-xl px-3 py-2 font-black " + (secsIn === n ? "bg-cyan-300 text-slate-900" : "bg-slate-900 text-white")}>{n}s</button>)}
+        </div>
+      </div>
+    </div>
+  ) : null;
   return (
     <div className="max-w-2xl mx-auto px-4 py-4 pb-20">
       <div className="flex items-center justify-between gap-2 mb-4">
@@ -247,6 +271,7 @@ function Game({ cfg, back }) {
         <div className="text-center mt-4">
           <h2 className="logo text-3xl text-cyan-300">Lobby</h2>
           <p className="text-slate-300 mt-1">{isHost ? "Chame a galera com o código. Precisa de pelo menos 2 jogadores." : "Esperando o host começar..."}</p>
+          {settings}
           {isHost && <button disabled={Object.keys(P).length < 2} onClick={() => send({ t: "next" })} className={btnMain + " mx-auto mt-5"}><Play size={20} />Começar o papo</button>}
         </div>
       )}
@@ -264,7 +289,7 @@ function Game({ cfg, back }) {
             <span className="font-bold">{myTurn ? "🔥 Sua vez!" : P[S.turnId]?.av + " Vez de " + nm(S.turnId)}</span>
             <span className={"font-black text-3xl " + (left <= 3 ? "text-rose-400 animate-pulse" : "text-cyan-300")}><Clock className="inline mr-1" size={22} />{left}s</span>
           </div>
-          <div className="h-2 bg-white/10 rounded-full overflow-hidden mb-3"><div className={"h-full transition-all " + (left <= 3 ? "bg-rose-500" : "bg-cyan-300")} style={{ width: Math.min(100, left * 5) + "%" }} /></div>
+          <div className="h-2 bg-white/10 rounded-full overflow-hidden mb-3"><div className={"h-full transition-all " + (left <= 3 ? "bg-rose-500" : "bg-cyan-300")} style={{ width: Math.min(100, (left / (S.secs || 20)) * 100) + "%" }} /></div>
           <div className="grid grid-cols-5 sm:grid-cols-10 gap-2">
             {LETTERS.map((L) => S.used[L]
               ? <div key={L} title={S.used[L]} className="aspect-square rounded-full bg-slate-800 text-slate-600 line-through flex items-center justify-center font-black">{L}</div>
@@ -302,6 +327,7 @@ function Game({ cfg, back }) {
           ) : null}
           <p className="text-lg font-bold mt-2">{S.loser ? "💥 " + nm(S.loser) + " perdeu uma vida" : "🎉 Sem perdedor"}</p>
           <p className="text-slate-300 mt-1">{S.reason}</p>
+          {settings}
           {isHost
             ? <button onClick={() => send({ t: "next" })} className={btnMain + " mx-auto mt-5"}><Play size={18} />{S.phase === "over" ? "Jogar de novo" : "Próxima rodada"}</button>
             : <p className="text-slate-400 mt-4">Aguardando o host...</p>}
