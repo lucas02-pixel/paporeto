@@ -68,7 +68,7 @@ function Home({ go }) {
       <h1 className="logo text-6xl sm:text-7xl text-cyan-300 rotate-1">Papo-Reto</h1>
       <p className="text-pink-300 font-bold mt-3 text-lg">Disse, tá dito. Só não trava!</p>
       <div className="mt-6 bg-white/5 border border-white/10 rounded-3xl p-5 text-left space-y-4">
-        <p className="text-sm text-slate-300">Sai uma categoria. Na sua vez, digite uma palavra dela em <b>10 segundos</b>, começando com uma letra que ainda não foi usada. Travou ou falou besteira? Perde uma vida.</p>
+        <p className="text-sm text-slate-300">Sai uma categoria. Na sua vez, digite uma palavra dela em <b>20 segundos</b>, começando com uma letra que ainda não foi usada. Travou ou mandou algo sem noção? Dá pra denunciar, e quem for denunciado perde uma vida.</p>
         <div>
           <label className="text-sm text-slate-300 font-bold">Apelido</label>
           <input value={name} maxLength={14} onChange={(e) => setName(e.target.value)} placeholder="Qual é o seu papo?"
@@ -127,7 +127,7 @@ function Game({ cfg, back }) {
     let c; do { c = CATS[Math.floor(Math.random() * CATS.length)]; } while (c === s.cat);
     s.cat = c; s.used = {}; s.log = []; s.words = {}; s.flags = []; s.loser = null; s.reason = ""; s.champion = null;
     s.order = alive(); const i = s.order.indexOf(starter); s.turn = i >= 0 ? i : 0;
-    s.phase = "play"; s.endAt = Date.now() + 12000; push();
+    s.phase = "play"; s.endAt = Date.now() + 22000; push();
   };
   const startMatch = () => { Object.values(H.current.players).forEach((p) => (p.vidas = 3)); newRound(null); };
   const onMsg = (pid, m) => {
@@ -141,12 +141,12 @@ function Game({ cfg, back }) {
       if (s.words[n]) return rej(pid, "Essa palavra já foi dita.");
       s.used[L] = s.players[pid].name; s.words[n] = 1; s.log.push({ by: pid, name: s.players[pid].name, word: w, letter: L }); s.flags = [];
       if (Object.keys(s.used).length >= LETTERS.length) return finish(null, "Acabaram as letras! Ninguém perde vida.");
-      s.turn = (s.turn + 1) % s.order.length; s.endAt = Date.now() + 10000; push();
+      s.turn = (s.turn + 1) % s.order.length; s.endAt = Date.now() + 20000; push();
     } else if (m.t === "flag" && s.phase === "play" && s.log.length) {
       const last = s.log[s.log.length - 1];
       if (pid === last.by || !s.order.includes(pid) || s.flags.includes(pid)) return;
       s.flags.push(pid);
-      if (s.flags.length >= Math.floor((s.order.length - 1) / 2) + 1) finish(last.by, "Papo torto! A galera contestou “" + last.word + "”.");
+      if (s.flags.length >= Math.floor((s.order.length - 1) / 2) + 1) finish(last.by, "Denunciada! A galera achou que “" + last.word + "” não rolou.");
       else push();
     } else if (m.t === "next" && pid === "host") {
       if (s.phase === "roundEnd") newRound(s.loser); else if (s.phase === "over" || s.phase === "lobby") startMatch();
@@ -174,7 +174,7 @@ function Game({ cfg, back }) {
               if (s.phase === "play") {
                 s.order = s.order.filter((id) => s.players[id]);
                 if (alive().length <= 1) { s.phase = "over"; s.champion = alive()[0] || null; }
-                else { s.turn = Math.max(0, s.order.indexOf(cur)); if (cur === conn.peer) { s.turn %= s.order.length; s.endAt = Date.now() + 10000; } }
+                else { s.turn = Math.max(0, s.order.indexOf(cur)); if (cur === conn.peer) { s.turn %= s.order.length; s.endAt = Date.now() + 20000; } }
               }
               push();
             });
@@ -224,6 +224,11 @@ function Game({ cfg, back }) {
   if (fatal) return <div className="max-w-md mx-auto p-8 text-center"><p className="text-rose-300 font-bold mb-4">{fatal}</p><button onClick={back} className={btnMain}>Voltar</button></div>;
   const P = S?.players || {}, me = P[myId], myTurn = S?.turnId === myId, need = S ? Math.floor((S.order.length - 1) / 2) + 1 : 1;
   const nm = (id) => P[id]?.name || "?";
+  const flagBtn = S?.lastBy && S.lastBy !== myId && me?.vidas > 0 ? (
+    <button onClick={() => send({ t: "flag" })} disabled={S.flags.includes(myId)} className={btn + " bg-rose-500 hover:bg-rose-400 text-white mx-auto"}>
+      <Flag size={18} />{S.flags.includes(myId) ? "Denunciada ✔" : "🚩 Denunciar"} “{S.lastWord}” ({S.flags.length}/{need})
+    </button>
+  ) : null;
   return (
     <div className="max-w-2xl mx-auto px-4 py-4 pb-20">
       <div className="flex items-center justify-between gap-2 mb-4">
@@ -259,7 +264,7 @@ function Game({ cfg, back }) {
             <span className="font-bold">{myTurn ? "🔥 Sua vez!" : P[S.turnId]?.av + " Vez de " + nm(S.turnId)}</span>
             <span className={"font-black text-3xl " + (left <= 3 ? "text-rose-400 animate-pulse" : "text-cyan-300")}><Clock className="inline mr-1" size={22} />{left}s</span>
           </div>
-          <div className="h-2 bg-white/10 rounded-full overflow-hidden mb-3"><div className={"h-full transition-all " + (left <= 3 ? "bg-rose-500" : "bg-cyan-300")} style={{ width: Math.min(100, left * 10) + "%" }} /></div>
+          <div className="h-2 bg-white/10 rounded-full overflow-hidden mb-3"><div className={"h-full transition-all " + (left <= 3 ? "bg-rose-500" : "bg-cyan-300")} style={{ width: Math.min(100, left * 5) + "%" }} /></div>
           <div className="grid grid-cols-5 sm:grid-cols-10 gap-2">
             {LETTERS.map((L) => S.used[L]
               ? <div key={L} title={S.used[L]} className="aspect-square rounded-full bg-slate-800 text-slate-600 line-through flex items-center justify-center font-black">{L}</div>
@@ -273,15 +278,12 @@ function Game({ cfg, back }) {
                 <button onClick={submit} className={btnMain}>Mandar</button>
               </div>
               {err && <p className="text-rose-300 text-sm mt-2 font-bold">{err}</p>}
+              {flagBtn && <div className="mt-3 text-center">{flagBtn}</div>}
             </div>
           ) : (
             <div className="mt-4 text-center">
               {me?.vidas === 0 && <p className="text-slate-400 text-sm mb-2">Você está de fora desta partida, só assistindo 👀</p>}
-              {S.lastBy && S.lastBy !== myId && me?.vidas > 0 && (
-                <button onClick={() => send({ t: "flag" })} disabled={S.flags.includes(myId)} className={btn + " bg-rose-500 hover:bg-rose-400 text-white mx-auto"}>
-                  <Flag size={18} />Papo torto! “{S.lastWord}” ({S.flags.length}/{need})
-                </button>
-              )}
+              {flagBtn}
             </div>
           )}
           <div className="flex flex-wrap gap-2 mt-4 justify-center">
